@@ -171,7 +171,7 @@ const WR_CFG_LEN = 16;
  * settings sends no block. */
 const PRODUCT_CFG_LEN = {
     analog: 10,
-    radar:  12,
+    radar:  15,
     batmon: 28,
     none:   0
 };
@@ -280,15 +280,31 @@ const tiltSettings = {
     }
 };
 
-/* Radar product block bytes 0..1 (be16). The device rejects a value outside
- * these limits and keeps its previous value. */
-const tankDepthSetting = {
+/* Radar product block: tank depth bytes 0..1, radar start bytes 12..13, peak
+ * sorting byte 14. */
+const radarSettings = {
     tankDepth: {
         type: "number",
         label: "Tank Depth (mm)",
         default: 3000,
         min: 100,
         max: 30000
+    },
+    radarStart: {
+        type: "number",
+        label: "Radar Start (mm, less than tank depth)",
+        default: 100,
+        min: 100,
+        max: 30000
+    },
+    peakSorting: {
+        type: "select",
+        label: "Peak Sorting",
+        options: [
+            { value: 0, display: "0 - nearest reflection" },
+            { value: 1, display: "1 - strongest reflection" }
+        ],
+        default: 1
     }
 };
 
@@ -616,7 +632,7 @@ const deviceConfigurations = {
         parameters: {
             ...readOnlyParameters,
             ...intervalSettings,
-            ...tankDepthSetting,
+            ...radarSettings,
             ...transmitDelaySetting,
             /* Thresholds are distance in mm, not mV, and the sense is the
              * opposite of the analog WLM: a large distance is a low water
@@ -1410,8 +1426,10 @@ async function writeCharacteristic(characteristicKey, value) {
  * Product blocks, offsets from byte 16:
  *   analog (10)  0 upper, 2 lower, 4 hyst (be16, signed, mV)
  *                6 vdrop_mode, 7 vdrop_thresh (be16, mV), 9 vdrop_samples
- *   radar (12)   0 tank_depth (be16, mm), 2 upper, 4 lower, 6 hyst,
+ *   radar (15)   0 tank_depth (be16, mm), 2 upper, 4 lower, 6 hyst,
  *                8 upper2, 10 lower2 (be16, signed, mm)
+ *               12 radar start (be16, mm), 14 peak sorting (0 nearest,
+ *                  1 strongest)
  *   batmon (28)  0 upper, 2 lower, 4 hyst (be16, signed)
  *                6 check mode (bit0 current, bit1 battery, bit2 volts)
  *                7 battery low (be16, mV), 9 check samples
@@ -1479,6 +1497,8 @@ function configDecodeProduct(view) {
         GlobalConfig.thresholdHysteresis = view.getInt16(p + 6, false);
         GlobalConfig.thresholdUpper2 = view.getInt16(p + 8, false);
         GlobalConfig.thresholdLower2 = view.getInt16(p + 10, false);
+        GlobalConfig.radarStart = view.getUint16(p + 12, false);
+        GlobalConfig.peakSorting = view.getUint8(p + 14);
         break;
     case 'batmon':
         GlobalConfig.thresholdUpper = view.getInt16(p, false);
@@ -1544,6 +1564,8 @@ function configEncodeProduct(len) {
          * change to the off value. */
         view.setInt16(p + 8, GlobalConfig.thresholdUpper2 ?? 32767, false);
         view.setInt16(p + 10, GlobalConfig.thresholdLower2 ?? -32768, false);
+        view.setUint16(p + 12, GlobalConfig.radarStart ?? 100, false);
+        view.setUint8(p + 14, GlobalConfig.peakSorting ?? 1);
         break;
     case 'batmon':
         view.setInt16(p, GlobalConfig.thresholdUpper || 0, false);
@@ -1657,7 +1679,8 @@ function logConfig(len) {
     logMessage(`  GPS time offset ${m} min (UTC${m < 0 ? '-' : '+'}${hh}:${mm})`);
 
     if (product === 'radar') {
-        logMessage(`  radar - tank depth ${GlobalConfig.tankDepth} mm`);
+        logMessage(`  radar - tank depth ${GlobalConfig.tankDepth} mm, start ${GlobalConfig.radarStart} mm, ` +
+                   `peak sorting ${GlobalConfig.peakSorting === 0 ? 'nearest' : 'strongest'}`);
     }
     if (product !== 'none') {
         logMessage(`  thresholds - upper ${GlobalConfig.thresholdUpper}, lower ${GlobalConfig.thresholdLower}, hyst ${GlobalConfig.thresholdHysteresis}`);
